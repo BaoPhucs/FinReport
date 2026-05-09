@@ -1,0 +1,86 @@
+version: '3.8'
+
+services:
+  # 1. Database PostgreSQL
+  postgres:
+    image: postgres:15-alpine
+    container_name: finreport_db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: <YOUR_POSTGRES_PASSWORD_HERE> # Đổi pass này đi nhé
+      POSTGRES_DB: FinReportDb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: always
+
+  # 2. Redis Cache & SignalR Backplane
+  redis:
+    image: redis:alpine
+    container_name: finreport_redis
+    ports:
+      - "6379:6379"
+    restart: always
+
+  # 3. MinIO (File Storage - Thay thế S3/Azure Blob nếu cần)
+  minio:
+    image: minio/minio
+    container_name: finreport_minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: <YOUR_MINIO_ROOT_PASSWORD_HERE>
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+    restart: always
+
+  # 4. Backend API
+  api:
+    build:
+      context: .
+      dockerfile: FinReport.API/Dockerfile
+    container_name: finreport_api
+    environment:
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=FinReportDb;Username=admin;Password=<YOUR_POSTGRES_PASSWORD_HERE>
+      - ConnectionStrings__Redis=redis:6379
+      - Minio__Endpoint=minio:9000
+      - Minio__AccessKey=<YOUR_MINIO_ACCESS_KEY_HERE>
+      - Minio__SecretKey=<YOUR_MINIO_SECRET_KEY_HERE>
+      - Gemini__ApiKey=<YOUR_GEMINI_API_KEY_HERE> # <--- ĐIỀN API KEY CỦA BẠN VÀO ĐÂY
+      - ASPNETCORE_ENVIRONMENT=Production
+    ports:
+      - "5000:8080" # API sẽ chạy ở cổng 5000 trên VPS
+    depends_on:
+      - postgres
+      - redis
+      - minio
+    restart: always
+
+  # 5. Worker Service
+  worker:
+    build:
+      context: .
+      dockerfile: FinReport.Worker/Dockerfile
+    container_name: finreport_worker
+    environment:
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=FinReportDb;Username=admin;Password=<YOUR_POSTGRES_PASSWORD_HERE>
+      - ConnectionStrings__Redis=redis:6379
+      - Minio__Endpoint=minio:9000
+      - Minio__AccessKey=<YOUR_MINIO_ACCESS_KEY_HERE>
+      - Minio__SecretKey=<YOUR_MINIO_SECRET_KEY_HERE>
+      - Gemini__ApiKey=<YOUR_GEMINI_API_KEY_HERE> # <--- ĐIỀN API KEY CỦA BẠN VÀO ĐÂY
+      - ASPNETCORE_ENVIRONMENT=Production
+    depends_on:
+      - postgres
+      - redis
+      - minio
+      - api
+    restart: always
+
+volumes:
+  pgdata:
+  miniodata:
